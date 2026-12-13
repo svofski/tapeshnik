@@ -10,6 +10,9 @@
 #include "hardware/dma.h"
 #endif
 
+#define BIGINT int32_t
+#define BIGUINT uint32_t
+
 #ifdef RASPBERRYPI_PICO
 #define SAMPLE_RATE     16000   // 16 kHz (5.33 samples per 3 kHz cycle)
 #else
@@ -25,6 +28,7 @@
 template <int TARGET_FREQ>
 class Correlator
 {
+public:
     static inline int16_t sin_lut[BLOCK_SIZE];
     static inline int16_t cos_lut[BLOCK_SIZE];
 
@@ -39,24 +43,20 @@ class Correlator
     }();
 
     public:
-    // works on a block, true if beep (from gemini)
-    bool detect(const uint16_t *samples, uint32_t min_energy, uint32_t purity_percent) {
-        // 1. Compute DC offset
-        int32_t sum = 0;
-        for (int i = 0; i < BLOCK_SIZE; i++) {
-            sum += samples[i] >> 4;
-        }
-        int32_t dc_offset = sum / BLOCK_SIZE;
 
-        // 2. Correlate and compute total AC signal energy simultaneously
-#define BIGINT int32_t
-#define BIGUINT uint32_t
+    Correlator()
+    {
+        (void)initialized;
+    }
+
+    // works on a block, true if beep (from gemini)
+    bool detect(const int16_t *samples, uint32_t min_energy, uint32_t purity_percent) {
         BIGINT corr_i = 0;
         BIGINT corr_q = 0;
         BIGUINT total_energy = 0;
     
         for (int i = 0; i < BLOCK_SIZE; i++) {
-            int32_t ac = (int32_t)(samples[i] >> 4)  - dc_offset;
+            int32_t ac = samples[i];
             corr_i += ac * cos_lut[i];
             corr_q += ac * sin_lut[i];
             total_energy += (BIGUINT)(ac * ac);
@@ -117,6 +117,10 @@ private:
 public:
     int64_t detect_timestamp;
 
+    enum beep_kind_t { BEEP_FF, BEEP_REW };
+
+    beep_kind_t listen_to = BEEP_FF;
+
 public:
     Beepdetect()
     {
@@ -143,6 +147,7 @@ public:
         dma_channel_configure(dma_chan, &dma_cfg, buf_a, &adc_hw->fifo,
                 BLOCK_SIZE, true);
         adc_run(true);
+
 #endif
     }
 
@@ -162,9 +167,19 @@ public:
         //dma_channel_wait_for_finish_blocking(dma_chan);
         dma_channel_configure(dma_chan, &dma_cfg, next_buf, &adc_hw->fifo, BLOCK_SIZE, true);
 
-        if (correlator_ff.detect(active_buf, MIN_ENERGY, PURITY_PERCENT)) {
-            //printf("Beep detected!\n");
-            detect_timestamp = (int64_t)time_us_64();
+        preprocess_buffer((int16_t *)active_buf);
+
+        if (listen_to == BEEP_FF) {
+            if (correlator_ff.detect((const int16_t *)active_buf, 
+                        MIN_ENERGY, PURITY_PERCENT)) {
+                detect_timestamp = (int64_t)time_us_64();
+            }
+        }
+        else {
+            if (correlator_rew.detect((const int16_t *)active_buf, MIN_ENERGY, 85))
+            {
+                detect_timestamp = (int64_t)time_us_64();
+            }
         }
 
         uint16_t *temp = active_buf;
@@ -182,7 +197,7 @@ public:
         active_buf[write_pos++] = 128 + samp / (256 * 1);
         global_pos++;
         if (write_pos == BLOCK_SIZE) {
-            if (correlator_ff.detect(active_buf, MIN_ENERGY, PURITY_PERCENT)) {
+            if (correlator_ff.detect((const int16_t *)active_buf, MIN_ENERGY, PURITY_PERCENT)) {
                 if (beep_start == -1) {
                     beep_start = global_pos;
                 }
@@ -208,4 +223,16 @@ public:
         }
     }
 
+    void preprocess_buffer(int16_t *samples)
+    {
+        int32_t sum = 0;
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            sum += samples[i] >> 4;
+        }
+        int32_t dc_offset = sum / BLOCK_SIZE;
+    
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            samples[i] = (samples[i] >> 4)  - dc_offset;
+        }
+    }
 };

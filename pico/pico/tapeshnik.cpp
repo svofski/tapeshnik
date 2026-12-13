@@ -87,7 +87,6 @@ void freq_8(int hz)
         }
     }
 
-    //sleep_ms(20000);
     pwm_set_enabled(slice_num, false);
     gpio_set_function(GPIO_WRHEAD, GPIO_FUNC_NULL);
     printf("done\n");
@@ -264,17 +263,18 @@ struct SequencePlayer
             //printf("si_ff: first_time, request=f\n");
         }
 
+        // normal beep interval is 170..180ms
+        // consider 90 ms double-beep as a minutes block marker?
         if (beepdetect.detect_timestamp) {
             int dt = beepdetect.detect_timestamp - debounce_us;
             if (dt > 40'000) {
                 debounce_us = time_us_64();
                 current_beep++;
-                statusline.printf("BEEP #%02d", current_beep);
+                statusline.printf("BEEP #%02d (%dms)", current_beep, dt/1000);
 
                 if (current_beep == sequence[read_pos].value) {
                     add_alarm_in_ms(BEEPDETECT_DELAY_FF_MS,
                             delayed_next_read_pos, this, false);
-                    //next_read_pos();
                 }
             }
             beepdetect.detect_timestamp = 0;
