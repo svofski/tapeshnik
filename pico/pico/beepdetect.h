@@ -16,22 +16,15 @@
 #define SAMPLE_RATE     48000
 #endif
 
-#define WINDOW_MS       5       // scan using 5ms windows back to back
-//#define TARGET_FREQ     2800    // beeps during rewind
-#define TARGET_FREQ     1325    // beeps during ff
-#define BLOCK_SIZE      ((WINDOW_MS * SAMPLE_RATE) / 1000)
+#define WINDOW_MS          5       // scan using 5ms windows back to back
+#define TARGET_FREQ_REW    2800    // beeps during rewind
+#define TARGET_FREQ_FF     1325    // beeps during ff
+#define BLOCK_SIZE      ((WINDOW_MS * SAMPLE_RATE) / 1000)    // 80
 
-class Beepdetect
+// correlator sample
+template <int TARGET_FREQ>
+class Correlator
 {
-    // Tuning parameters:
-    // MIN_ENERGY: minimum AC amplitude^2 sum across window 
-    // PURITY_PERCENT: 60-75% 
-    const uint32_t MIN_ENERGY = 20000;//80000 * 4000; 
-
-    // 60 works well but maybe skips a beep 
-    const uint32_t PURITY_PERCENT = 50;
-
-private:
     static inline int16_t sin_lut[BLOCK_SIZE];
     static inline int16_t cos_lut[BLOCK_SIZE];
 
@@ -44,6 +37,69 @@ private:
 
         return true;
     }();
+
+    public:
+    // works on a block, true if beep (from gemini)
+    bool detect(const uint16_t *samples, uint32_t min_energy, uint32_t purity_percent) {
+        // 1. Compute DC offset
+        int32_t sum = 0;
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            sum += samples[i] >> 4;
+        }
+        int32_t dc_offset = sum / BLOCK_SIZE;
+
+        // 2. Correlate and compute total AC signal energy simultaneously
+#define BIGINT int32_t
+#define BIGUINT uint32_t
+        BIGINT corr_i = 0;
+        BIGINT corr_q = 0;
+        BIGUINT total_energy = 0;
+    
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            int32_t ac = (int32_t)(samples[i] >> 4)  - dc_offset;
+            corr_i += ac * cos_lut[i];
+            corr_q += ac * sin_lut[i];
+            total_energy += (BIGUINT)(ac * ac);
+        }
+    
+        // 3. Noise floor gate (ignore silence / background hiss)
+        if (total_energy < min_energy) {
+            //printf("total energy %d < min_energy %d\n", total_energy, min_energy);
+            return false;
+        }
+
+        //printf("total energy: %d\n", total_energy);
+    
+        // 4. Remove Q8 scaling (divide by 256)
+        corr_i >>= 8;
+        corr_q >>= 8;
+    
+        // Tone power scaled so a pure sine wave equals ~total_energy
+        // Theoretical max of (I^2 + Q^2) for a pure sine is (N/2) * total_energy
+        BIGUINT tone_power = (BIGUINT)(corr_i * corr_i + corr_q * corr_q);
+        BIGUINT expected_max = total_energy * (BLOCK_SIZE / 2);
+
+        //printf("tone_power=%lld expected_max=%lld\n", tone_power, expected_max);
+    
+        // Check if tone purity exceeds threshold (e.g., 65% of total block energy)
+        bool result =  (tone_power * 100ULL) > (expected_max * purity_percent);
+        return result;
+    }
+};
+
+class Beepdetect
+{
+    // Tuning parameters:
+    // MIN_ENERGY: minimum AC amplitude^2 sum across window 
+    // PURITY_PERCENT: 60-75% 
+    const uint32_t MIN_ENERGY = 20000;//80000 * 4000; 
+
+    // 60 works well but maybe skips a beep 
+    const uint32_t PURITY_PERCENT = 50;
+
+private:
+    Correlator<TARGET_FREQ_FF> correlator_ff;
+    Correlator<TARGET_FREQ_REW> correlator_rew;
 
     uint16_t buf_a[BLOCK_SIZE];
     uint16_t buf_b[BLOCK_SIZE];
@@ -106,7 +162,7 @@ public:
         //dma_channel_wait_for_finish_blocking(dma_chan);
         dma_channel_configure(dma_chan, &dma_cfg, next_buf, &adc_hw->fifo, BLOCK_SIZE, true);
 
-        if (detect(active_buf, MIN_ENERGY, PURITY_PERCENT)) {
+        if (correlator_ff.detect(active_buf, MIN_ENERGY, PURITY_PERCENT)) {
             //printf("Beep detected!\n");
             detect_timestamp = (int64_t)time_us_64();
         }
@@ -126,7 +182,7 @@ public:
         active_buf[write_pos++] = 128 + samp / (256 * 1);
         global_pos++;
         if (write_pos == BLOCK_SIZE) {
-            if (detect(active_buf, MIN_ENERGY, PURITY_PERCENT)) {
+            if (correlator_ff.detect(active_buf, MIN_ENERGY, PURITY_PERCENT)) {
                 if (beep_start == -1) {
                     beep_start = global_pos;
                 }
@@ -152,53 +208,4 @@ public:
         }
     }
 
-    // works on a block, true if beep (from gemini)
-    bool detect(const uint16_t *samples, uint32_t min_energy, uint32_t purity_percent) {
-        // 1. Compute DC offset
-        int32_t sum = 0;
-        for (int i = 0; i < BLOCK_SIZE; i++) {
-            //fprintf(stdout, "%d\n", samples[i]);
-            sum += samples[i] >> 4; //(samples[i] & 0x0FFF);
-        }
-        int32_t dc_offset = sum / BLOCK_SIZE;
-
-        //printf("\ndc_offset=%d\n", dc_offset);
-    
-        // 2. Correlate and compute total AC signal energy simultaneously
-#define BIGINT int32_t
-#define BIGUINT uint32_t
-        BIGINT corr_i = 0;
-        BIGINT corr_q = 0;
-        BIGUINT total_energy = 0;
-    
-        for (int i = 0; i < BLOCK_SIZE; i++) {
-            int32_t ac = (int32_t)(samples[i] >> 4)  - dc_offset;
-            corr_i += ac * cos_lut[i];
-            corr_q += ac * sin_lut[i];
-            total_energy += (BIGUINT)(ac * ac);
-        }
-    
-        // 3. Noise floor gate (ignore silence / background hiss)
-        if (total_energy < min_energy) {
-            //printf("total energy %d < min_energy %d\n", total_energy, min_energy);
-            return false;
-        }
-
-        //printf("total energy: %d\n", total_energy);
-    
-        // 4. Remove Q8 scaling (divide by 256)
-        corr_i >>= 8;
-        corr_q >>= 8;
-    
-        // Tone power scaled so a pure sine wave equals ~total_energy
-        // Theoretical max of (I^2 + Q^2) for a pure sine is (N/2) * total_energy
-        BIGUINT tone_power = (BIGUINT)(corr_i * corr_i + corr_q * corr_q);
-        BIGUINT expected_max = total_energy * (BLOCK_SIZE / 2);
-
-        //printf("tone_power=%lld expected_max=%lld\n", tone_power, expected_max);
-    
-        // Check if tone purity exceeds threshold (e.g., 65% of total block energy)
-        bool result =  (tone_power * 100ULL) > (expected_max * purity_percent);
-        return result;
-    }
 };
