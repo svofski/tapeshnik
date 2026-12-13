@@ -54,6 +54,9 @@ struct Wheel
     int tape_error;
     wheel_position_t wheel_position;
 
+    bool seeking;
+    int counter_setpoint;
+
     Wheel(Motor& _motor, Solenoid& _solenoid, int mode_entry_gpio):
         motor(_motor), solenoid(_solenoid), i_mode_entry(mode_entry_gpio) {}
     void init();
@@ -64,5 +67,8 @@ struct Wheel
     int ff();
     int rew();
     int stop();
+
+    int goto_counter(int set_value);
+    int check_counter();
 };
 

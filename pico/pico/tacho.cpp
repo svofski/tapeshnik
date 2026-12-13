@@ -25,7 +25,11 @@ void interruptor_cb(uint gpio, uint32_t events)
 #if WITH_NEWTACH
 void secondary_interruptor_cb(uint gpio, uint32_t events)
 {
+#if NEWTACH_IS_BUTTON
+    secondary_tacho_counter += 1;
+#else
     secondary_tacho_counter += tacho_dir;
+#endif
 }
 
 void  secondary_tacho_init()

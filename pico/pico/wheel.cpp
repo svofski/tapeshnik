@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <cmath>
 #include "pico/stdlib.h"
 #include "wheel.h"
 #include "debounce.h"
@@ -225,6 +226,51 @@ void Wheel::init()
     gpio_pull_up(this->i_mode_entry);
     debounce_add_gpio(this->i_mode_entry);
     this->wheel_position = WP_UNKNOWN;
+}
+
+int Wheel::goto_counter(int set_value)
+{
+    this->counter_setpoint = set_value;
+
+    if (set_value < tacho_get_counter()) {
+        this->rew();
+    }
+    else if (set_value > tacho_get_counter()) {
+        this->ff();
+    }
+
+    this->seeking = true;
+
+    return tacho_get_counter() - this->counter_setpoint;
+}
+
+int Wheel::check_counter()
+{
+    // current: 150, set: 100, diff = 50
+    // current: 50, set: 100, diff = -50
+
+    if (!this->seeking) return 0;
+
+    if (this->wheel_position == WP_STOP) {
+        this->seeking = false;
+        return 0;
+    }
+
+    int diff = tacho_get_counter() - this->counter_setpoint;
+    if (this->wheel_position == WP_REW) {
+        if (diff <= 0) {
+            this->play();
+            this->seeking = false;
+        }
+    }
+    else {
+        if (diff >= 0) {
+            this->play();
+            this->seeking = false;
+        }
+    }
+
+    return diff;
 }
 
 void Boost::init()

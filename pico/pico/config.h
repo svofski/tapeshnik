@@ -19,8 +19,20 @@
 #define GPIO_TACHO 19
 
 // experimental optical sensor on roller wheel
-#define WITH_NEWTACH 0  // 1 to enable
+#define WITH_NEWTACH 1  // 1 to enable
 #define GPIO_NEWTACH 26 // gpio 26, same as adc0
+#define NEWTACH_IS_BUTTON 0
+
+#define BEEPDETECT_ADC_CHANNEL  1
+#define BEEPDETECT_PIN (26 + BEEPDETECT_ADC_CHANNEL)    // gpio27
+#define BEEPDETECT_DELAY_FF_MS 130 // delay after found beep when fast forwarding
+
+// seek using beepdetect
+#define SEEKMODE_BEEP 1
+
+#define CTR_MIN_VALUE (-10000)
+#define CTR_MAX_VALUE  10000
+
 
 #define MOD_HALFPERIOD  8     // number of clocks per half-period in modulation
                               // also hardcoded in bitstream.pio !

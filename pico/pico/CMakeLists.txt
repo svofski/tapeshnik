@@ -20,10 +20,17 @@ target_link_libraries(tapeshnik
     pico_multicore
     hardware_pwm
     hardware_pio
+    hardware_adc
+    hardware_dma
     correct_static)
 
 pico_enable_stdio_usb(tapeshnik  1)
 pico_enable_stdio_uart(tapeshnik 0)
+
+target_compile_definitions(tapeshnik PRIVATE
+  PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=3000
+  )
+
 
 # create map/bin/hex file etc.
 pico_add_extra_outputs(tapeshnik)

@@ -5,6 +5,8 @@ include(pico_sdk_import.cmake)
 
 include(pico_extras_import_optional.cmake)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Generate compile_commands.json file" FORCE)
+
 project(pico_examples C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -33,4 +35,3 @@ add_subdirectory(../libcorrect libcorrect)
 # main program
 add_subdirectory(pico)
 
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Generate compile_commands.json file" FORCE)
