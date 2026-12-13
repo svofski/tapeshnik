@@ -25,11 +25,18 @@ struct StatusLine
 
     void printf(const char *fmt, ...)
     {
+        if (printf_pos >= extra_sz)
+            return; // buffer full, drop further output
         va_list args;
         va_start(args, fmt);
-        printf_pos += std::vsnprintf(extra_str + printf_pos,
+        int n = std::vsnprintf(extra_str + printf_pos,
                 extra_sz - printf_pos, fmt, args);
         va_end(args);
+        if (n < 0)
+            return;
+        printf_pos += n;
+        if (printf_pos > extra_sz)
+            printf_pos = extra_sz;
         invalidate();
     }
 
