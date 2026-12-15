@@ -33,6 +33,9 @@
 #define CTR_MIN_VALUE (-10000)
 #define CTR_MAX_VALUE  10000
 
+// mainloop requests
+#define ML_NO_REQUEST   0
+#define ML_STOP_REQUEST ' '
 
 #define MOD_HALFPERIOD  8     // number of clocks per half-period in modulation
                               // also hardcoded in bitstream.pio !
