@@ -184,6 +184,13 @@ int main() {
             case 't': splayer.begin_input(SequencePlayer::state_t::S_TINPUT);
                       statusline.printf("hours,minutes: ", "");
                       break;
+            case 'R': splayer.begin_input(SequencePlayer::S_PLAYBACK_FF);
+                      splayer.add_seq(SequencePlayer::item_kind_t::SI_SEEK_EOT, 0);
+                      splayer.start_playback(SequencePlayer::S_PLAYBACK_FF);
+                      statusline.printf("SEEK EOT");
+                      break;
+            case 'y': splayer.begin_input(SequencePlayer::state_t::S_RINPUT);
+                      break;
             case '0': tacho_set_counter(0);
                       break;
             case 's': freq_sweep();

@@ -25,7 +25,13 @@
 
 #define BEEPDETECT_ADC_CHANNEL  1
 #define BEEPDETECT_PIN (26 + BEEPDETECT_ADC_CHANNEL)    // gpio27
-#define BEEPDETECT_DELAY_FF_MS 130 // delay after found beep when fast forwarding
+                                                        //
+ // delay after found beep when fast forwarding
+#define BEEPDETECT_DELAY_FF_MS 130
+#define BEEPDETECT_DELAY_REW_MS 10
+
+// delay after triple-beep EOT marker when fast-forwarding
+#define BEEPDETECT_DELAY_FF_EOT_MS 250
 
 // seek using beepdetect
 #define SEEKMODE_BEEP 1

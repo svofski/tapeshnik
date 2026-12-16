@@ -9,12 +9,12 @@ struct SequencePlayer
     static constexpr ssize_t INPUT_BUF_LEN = 32;
 
     enum item_kind_t {
-        SI_STOP, SI_FF, SI_PLAY, SI_REW
+        SI_STOP, SI_FF, SI_PLAY, SI_REW, SI_SEEK_EOT,
     };
-    static const inline char * S_IK[] = {"SI_STOP", "SI_FF", "SI_PLAY", "SI_REW"};
+    static const inline char * S_IK[] = {"STOP", "FF", "PLAY", "REW", "SEEK_EOT"};
 
     enum state_t {
-        S_IDLE, S_CINPUT, S_PINPUT, S_TINPUT, S_PLAYBACK,
+        S_IDLE, S_CINPUT, S_PINPUT, S_TINPUT, S_RINPUT, S_PLAYBACK_FF, S_PLAYBACK_REW,
     };
 
     enum input_what_t {
@@ -40,6 +40,7 @@ struct SequencePlayer
 
     int64_t debounce_us = time_us_64();
     int current_beep = 0;
+    int doublebeep = 0;
 
     state_t state = S_IDLE;
 
@@ -92,6 +93,8 @@ struct SequencePlayer
 
     int inputloop(int c)
     {
+        if (c <= 0) return c;
+
         switch (state) {
             case S_IDLE:
                 return c;
@@ -100,6 +103,8 @@ struct SequencePlayer
                 return c;
             case S_PINPUT:    // beep input
             case S_TINPUT:    // hours, minutes: adds translation
+            case S_RINPUT:
+                printf("\nstate=%d c=%d\n", state, c);
                 if (((c >= '0' && c <= '9') || (c == '-')) && input_buf_pos < INPUT_BUF_LEN) {
                     input_buf[input_buf_pos++] = c;
                     input_buf[input_buf_pos] = 0;
@@ -124,20 +129,42 @@ struct SequencePlayer
                                 break;
                         }
                     }
+                    else if (state == S_RINPUT) {
+                        switch (input_what) {
+                            case I_HOURS:
+                                // 1 is the initial beep + half the hours num
+                                new_ctr = 1 + new_ctr / 2;
+                                input_what = I_MINUTES;
+                                break;
+                            case I_MINUTES:
+                                new_ctr = 13 + new_ctr / 2;
+                                input_what = I_HOURS;
+                                break;
+                        }
+                    }
 
                     if (!(new_ctr >= inf && new_ctr <= sup)) {
                         statusline.printf("error: input should be in [%d,%d]", inf, sup);
                         state = S_IDLE;
                     }
                     else {
-                        add_seq(item_kind_t::SI_FF, new_ctr);
-                        add_seq(item_kind_t::SI_PLAY, 2200);
-                        if (write_pos == SEQ_LEN || c == '\r' || c == '\n') {
-                            print_sequence();
-                          
-                            state = S_PLAYBACK;
-                            read_pos = 0;
-                            first_time = true;
+                        if (state == S_TINPUT) {
+                            add_seq(item_kind_t::SI_FF, new_ctr);
+                            add_seq(item_kind_t::SI_PLAY, 2200);
+                            if (write_pos == SEQ_LEN || c == '\r' || c == '\n') {
+                                print_sequence();
+                              
+                                start_playback(S_PLAYBACK_FF);
+                            }
+                        }
+                        else if (state == S_RINPUT) {
+                            add_seq(item_kind_t::SI_REW, new_ctr);
+                            add_seq(item_kind_t::SI_PLAY, 2200);
+                            if (write_pos == SEQ_LEN || c == '\r' || c == '\n') {
+                                print_sequence();
+                              
+                                start_playback(S_PLAYBACK_REW);
+                            }
                         }
                     }
                 }
@@ -148,13 +175,22 @@ struct SequencePlayer
                 }
 
                 return ML_NO_REQUEST; // consume char
-            case S_PLAYBACK:
+                
+            case S_PLAYBACK_FF:
+            case S_PLAYBACK_REW:
                 break;
             default:
                 break;
         }
 
         return c;
+    }
+
+    void start_playback(state_t setstate)
+    {
+        state = setstate;
+        read_pos = 0;
+        first_time = true;
     }
 
     void next_read_pos()
@@ -166,6 +202,8 @@ struct SequencePlayer
     void si_ff()
     {
         //if (first_time) printf("si_ff: first_time=%d\n", first_time);
+
+        beepdetect.listen_to = Beepdetect::BEEP_FF;
 
         if (first_time) {
             first_time = false;
@@ -191,6 +229,43 @@ struct SequencePlayer
         }
     }
 
+    // fast-forward until end of tape marker detected
+    // EOT = triple beep
+    void si_seek_eot()
+    {
+        beepdetect.listen_to = Beepdetect::BEEP_FF;
+
+        if (first_time) {
+            first_time = false;
+            mainloop_request = 'f';
+            doublebeep = 0;
+        }
+
+        if (beepdetect.detect_timestamp) {
+            int dt = beepdetect.detect_timestamp - debounce_us;
+            beepdetect.detect_timestamp = 0;
+            if (dt < 40'000)
+                return;
+            
+            debounce_us = time_us_64();
+            if (dt < 110'000) {
+                ++doublebeep;   // short interval, count
+            }
+            else {
+                doublebeep = 0; // long interval, reset
+            }
+            ++current_beep;
+
+            printf("\nSEEK EOT: BEEP #%02d (%dms) DOUBLE: %d", current_beep, dt/1000, doublebeep);
+            statusline.printf("SEEK EOT: BEEP #%02d (%dms) DOUBLE: %d", current_beep, dt/1000, doublebeep);
+
+            if (doublebeep == 2) {
+                // that's our EOT
+                add_alarm_in_ms(BEEPDETECT_DELAY_FF_EOT_MS, delayed_stop_cb, this, false);
+            }
+        }
+    }
+
     static int64_t delayed_next_read_pos(alarm_id_t id, void * user_data)
     {
         SequencePlayer* that = static_cast<SequencePlayer *>(user_data);
@@ -201,6 +276,44 @@ struct SequencePlayer
     void si_rew()
     {
         //if (first_time) printf("si_rew: first_time=%d\n", first_time);
+        beepdetect.listen_to = Beepdetect::BEEP_REW;
+
+        if (first_time) {
+            first_time = false;
+            mainloop_request = 'f';
+            //printf("si_ff: first_time, request=f\n");
+        }
+
+        // normal beep interval is 170..180ms
+        // consider 90 ms double-beep as a minutes block marker?
+        if (beepdetect.detect_timestamp) {
+            int dt = beepdetect.detect_timestamp - debounce_us;
+            beepdetect.detect_timestamp = 0;
+            if (dt < 20'000) {
+                return;
+            }
+            else {
+                if (dt < 50'000) {
+                    ++doublebeep;
+                }
+                else {
+                    doublebeep = 0;
+                }
+
+                if (doublebeep == 2) {
+                    // enter minutes
+                    current_beep = 0;
+                }
+
+                debounce_us = time_us_64();
+                current_beep++;
+                statusline.printf("BEEP #%02d (%dms)", current_beep, dt/1000);
+
+                if (current_beep == sequence[read_pos].value) {
+                    add_alarm_in_ms(BEEPDETECT_DELAY_REW_MS, delayed_next_read_pos, this, false);
+                }
+            }
+        }
     }
 
     void si_play()
@@ -226,7 +339,7 @@ struct SequencePlayer
 
     void playloop()
     {
-        if (state != S_PLAYBACK)
+        if (state != S_PLAYBACK_FF && state != S_PLAYBACK_REW)
             return;
 
         beepdetect.loop();
@@ -246,6 +359,9 @@ struct SequencePlayer
                     break;
                 case SI_STOP:
                     si_stop();
+                    break;
+                case SI_SEEK_EOT:
+                    si_seek_eot();
                     break;
             }
         } while (read_pos > old_pos);
