@@ -28,7 +28,7 @@
                                                         //
  // delay after found beep when fast forwarding
 #define BEEPDETECT_DELAY_FF_MS 130
-#define BEEPDETECT_DELAY_REW_MS 10
+#define BEEPDETECT_DELAY_REW_MS 40
 
 // delay after triple-beep EOT marker when fast-forwarding
 #define BEEPDETECT_DELAY_FF_EOT_MS 250

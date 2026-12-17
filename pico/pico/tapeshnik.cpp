@@ -190,6 +190,7 @@ int main() {
                       statusline.printf("SEEK EOT");
                       break;
             case 'y': splayer.begin_input(SequencePlayer::state_t::S_RINPUT);
+                      statusline.printf("[REW] hours, minutes: ");
                       break;
             case '0': tacho_set_counter(0);
                       break;

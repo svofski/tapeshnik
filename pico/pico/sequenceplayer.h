@@ -104,7 +104,6 @@ struct SequencePlayer
             case S_PINPUT:    // beep input
             case S_TINPUT:    // hours, minutes: adds translation
             case S_RINPUT:
-                printf("\nstate=%d c=%d\n", state, c);
                 if (((c >= '0' && c <= '9') || (c == '-')) && input_buf_pos < INPUT_BUF_LEN) {
                     input_buf[input_buf_pos++] = c;
                     input_buf[input_buf_pos] = 0;
@@ -132,12 +131,11 @@ struct SequencePlayer
                     else if (state == S_RINPUT) {
                         switch (input_what) {
                             case I_HOURS:
-                                // 1 is the initial beep + half the hours num
-                                new_ctr = 1 + new_ctr / 2;
+                                new_ctr = new_ctr / 2;
                                 input_what = I_MINUTES;
                                 break;
                             case I_MINUTES:
-                                new_ctr = 13 + new_ctr / 2;
+                                new_ctr = new_ctr / 2;
                                 input_what = I_HOURS;
                                 break;
                         }
@@ -159,8 +157,9 @@ struct SequencePlayer
                         }
                         else if (state == S_RINPUT) {
                             add_seq(item_kind_t::SI_REW, new_ctr);
-                            add_seq(item_kind_t::SI_PLAY, 2200);
+                            add_seq(item_kind_t::SI_PLAY, 2300);
                             if (write_pos == SEQ_LEN || c == '\r' || c == '\n') {
+                                add_seq(item_kind_t::SI_SEEK_EOT, 0);
                                 print_sequence();
                               
                                 start_playback(S_PLAYBACK_REW);
@@ -189,6 +188,7 @@ struct SequencePlayer
     void start_playback(state_t setstate)
     {
         state = setstate;
+        substate = 0;
         read_pos = 0;
         first_time = true;
     }
@@ -273,6 +273,9 @@ struct SequencePlayer
         return 0; // do not reschedule
     }
 
+    bool after_22_hour = false;
+    int substate = 0;
+
     void si_rew()
     {
         //if (first_time) printf("si_rew: first_time=%d\n", first_time);
@@ -280,38 +283,80 @@ struct SequencePlayer
 
         if (first_time) {
             first_time = false;
-            mainloop_request = 'f';
-            //printf("si_ff: first_time, request=f\n");
+            mainloop_request = 'r';
+            current_beep = -1000;
+            doublebeep = 0;
         }
 
-        // normal beep interval is 170..180ms
-        // consider 90 ms double-beep as a minutes block marker?
+        // normal beep interval in rewind: ~80ms
+        // beep duration ~10ms
         if (beepdetect.detect_timestamp) {
             int dt = beepdetect.detect_timestamp - debounce_us;
             beepdetect.detect_timestamp = 0;
-            if (dt < 20'000) {
+            if (dt < 20'000)
                 return;
+
+            debounce_us = time_us_64();
+
+            if (dt < 50'000) {
+                ++doublebeep;
             }
             else {
-                if (dt < 50'000) {
-                    ++doublebeep;
-                }
-                else {
-                    doublebeep = 0;
-                }
+                doublebeep = 0;
+            }
 
-                if (doublebeep == 2) {
-                    // enter minutes
-                    current_beep = 0;
-                }
+            int delay = BEEPDETECT_DELAY_REW_MS;
 
-                debounce_us = time_us_64();
-                current_beep++;
-                statusline.printf("BEEP #%02d (%dms)", current_beep, dt/1000);
-
-                if (current_beep == sequence[read_pos].value) {
-                    add_alarm_in_ms(BEEPDETECT_DELAY_REW_MS, delayed_next_read_pos, this, false);
+            if (doublebeep == 1) {
+                current_beep = -1;
+                // enter minutes
+                if (read_pos > 0) {
+                    if (sequence[read_pos].value == 0) {
+                        // minutes (todo: substate)
+                        current_beep = 0; // minutes have double beep then a pause
+                        delay = 5; // stop early for "o'clock"
+                    }
+                    else {
+                        // but! same beep works for minutes 2,3, just different delay
+                        if (sequence[read_pos].value == 1) {
+                            delay = 80;
+                        }
+                        current_beep = 1; // count from 1
+                    }
                 }
+            }
+            else if (doublebeep == 2) {
+                current_beep = 0;   // because there's a triple boop at the start...
+            }
+            else {
+                // ignore short beeps like in doubleclicks
+                if (dt > 50'000 && dt < 140'000) {
+                    current_beep++;
+                }
+                else if (after_22_hour) {
+                    // can't catch the double beep immediately after 22 hours
+                    // but we know where we are, so simply start counting minutes here
+                    if (sequence[read_pos].value == 0) {
+                        current_beep = 0;
+                        after_22_hour = 0;
+                        delay = 0;  // stop asap
+                    } 
+                    else {
+                        current_beep = 1;
+                        if (sequence[read_pos].value == 1) {
+                            delay = 80;
+                        }
+                    }
+                }
+            }
+
+            printf("\nRBEEP #%02d (%dms) DOUBLE: %d\n", current_beep, dt/1000, doublebeep);
+            statusline.printf("BEEP #%02d (%dms)", current_beep, dt/1000);
+
+            if (current_beep >= sequence[read_pos].value) {
+                after_22_hour = current_beep == 11 && read_pos == 0;
+                
+                add_alarm_in_ms(delay, delayed_next_read_pos, this, false);
             }
         }
     }

@@ -176,7 +176,7 @@ public:
             }
         }
         else {
-            if (correlator_rew.detect((const int16_t *)active_buf, MIN_ENERGY, 85))
+            if (correlator_rew.detect((const int16_t *)active_buf, MIN_ENERGY, 35))
             {
                 detect_timestamp = (int64_t)time_us_64();
             }
