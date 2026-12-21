@@ -42,6 +42,8 @@ struct SequencePlayer
     int current_beep = 0;
     int doublebeep = 0;
 
+    uint8_t lrselect = 0;   // even (0)/odd (1) numbers, left/right track relay 
+
     state_t state = S_IDLE;
 
     StatusLine& statusline;
@@ -89,6 +91,11 @@ struct SequencePlayer
         first_time = false;
         memset(sequence, 0, sizeof(sequence));
         state = S_IDLE;
+
+        lrselect = 0;
+        gpio_init(GPIO_LRSELECT);
+        gpio_set_dir(GPIO_LRSELECT, /* out */ true);
+        gpio_put(GPIO_LRSELECT, 0);
     }
 
     int inputloop(int c)
@@ -131,10 +138,12 @@ struct SequencePlayer
                     else if (state == S_RINPUT) {
                         switch (input_what) {
                             case I_HOURS:
+                                lrselect = new_ctr % 2;
                                 new_ctr = new_ctr / 2;
                                 input_what = I_MINUTES;
                                 break;
                             case I_MINUTES:
+                                lrselect = new_ctr % 2;
                                 new_ctr = new_ctr / 2;
                                 input_what = I_HOURS;
                                 break;
@@ -361,6 +370,12 @@ struct SequencePlayer
         }
     }
 
+    void out_lrselect(uint8_t value)
+    {
+        printf("\nLRSELECT=%d\n", value);
+        gpio_put(GPIO_LRSELECT, value);
+    }
+
     void si_play()
     {
         //if (first_time) printf("si_play: first_time=%d\n", first_time);
@@ -368,6 +383,7 @@ struct SequencePlayer
             first_time = false;
             mainloop_request = 'p';
             add_alarm_in_ms(sequence[read_pos].value, delayed_stop_cb, this, false);
+            out_lrselect(lrselect);
             //printf("si_ff: first_time, request=p\n");
         }
     }
@@ -378,6 +394,7 @@ struct SequencePlayer
         if (first_time) {
             first_time = false;
             mainloop_request = ' ';
+            out_lrselect(0);
             state = S_IDLE;
         }
     }
@@ -416,6 +433,7 @@ struct SequencePlayer
     {
         SequencePlayer* that = static_cast<SequencePlayer *>(user_data);
         that->next_read_pos();
+        that->out_lrselect(0);
         return 0; // to not reschedule
     }
 

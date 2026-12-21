@@ -33,6 +33,8 @@
 // delay after triple-beep EOT marker when fast-forwarding
 #define BEEPDETECT_DELAY_FF_EOT_MS 250
 
+#define GPIO_LRSELECT 0   // left/right select or even/odd numbers
+
 // seek using beepdetect
 #define SEEKMODE_BEEP 1
 
